@@ -61,20 +61,39 @@ cd "$STACK_DIR"
 log "Action: $ACTION   Stack: $STACK   Dir: $STACK_DIR"
 echo "──────────────────────────────────────────────────────────"
 
+# tf_init — adds remote backend config when TF_STATE_BUCKET is exported.
+# Fase 1 (LocalStack) leaves it unset → local backend.
+# Fase 2+ (Fargate) sets it via the task definition → S3 backend.
+tf_init() {
+  local args=( "-input=false" "$@" )
+  if [[ -n "${TF_STATE_BUCKET:-}" ]]; then
+    args+=(
+      "-backend-config=bucket=${TF_STATE_BUCKET}"
+      "-backend-config=region=${AWS_DEFAULT_REGION:-us-east-1}"
+    )
+    [[ -n "${TF_STATE_LOCK:-}" ]] && \
+      args+=( "-backend-config=dynamodb_table=${TF_STATE_LOCK}" )
+    log "Backend: s3://${TF_STATE_BUCKET}  lock: ${TF_STATE_LOCK:-<none>}"
+  else
+    log "Backend: local"
+  fi
+  terraform init "${args[@]}"
+}
+
 case "$ACTION" in
   init)
-    terraform init -upgrade
+    tf_init -upgrade
     ;;
   plan)
-    terraform init -input=false
+    tf_init
     terraform plan -out=tfplan
     ;;
   apply)
-    terraform init -input=false
+    tf_init
     terraform apply
     ;;
   destroy)
-    terraform init -input=false
+    tf_init
     terraform destroy
     ;;
   validate)
@@ -85,6 +104,7 @@ case "$ACTION" in
     terraform fmt -recursive
     ;;
   output)
+    tf_init
     terraform output
     ;;
   *)
