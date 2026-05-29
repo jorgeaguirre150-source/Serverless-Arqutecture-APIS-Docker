@@ -1,0 +1,72 @@
+# Mercedes Serverless Lab — Fase 1
+# Two emulators (LocalStack + Azurite) + a run-to-completion runner.
+# Runner uses a profile so it never auto-starts; you invoke it with `run --rm`.
+
+name: mercedes-serverless-lab
+
+services:
+
+  # ───── AWS emulator ─────
+  localstack:
+    image: localstack/localstack:3.7
+    container_name: msl-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: s3,ec2,iam,sts,dynamodb,logs,cloudwatch
+      DEBUG: "0"
+      PERSISTENCE: "1"
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  # ───── Azure Storage emulator ─────
+  # Not used by mini-mboc but kept here so Fase 4 plugs in without touching compose.
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    container_name: msl-azurite
+    ports:
+      - "10000:10000"  # blob
+      - "10001:10001"  # queue
+      - "10002:10002"  # table
+    command: >
+      azurite
+      --blobHost 0.0.0.0
+      --queueHost 0.0.0.0
+      --tableHost 0.0.0.0
+      -l /data
+    volumes:
+      - azurite_data:/data
+
+  # ───── Run-to-completion runner ─────
+  runner:
+    build:
+      context: ./runner
+    image: mercedes-serverless-runner:latest
+    container_name: msl-runner
+    profiles: ["runner"]    # excluded from `compose up`
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://localstack:4566
+      STACK: ${STACK:-mini-mboc}
+      TF_LOG: ${TF_LOG:-}
+    volumes:
+      - ./examples:/workspace/examples
+      - tf_cache:/home/runner/.terraform.d
+    depends_on:
+      localstack:
+        condition: service_healthy
+
+volumes:
+  localstack_data:
+  azurite_data:
+  tf_cache:
